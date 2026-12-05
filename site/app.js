@@ -76,7 +76,7 @@
     shelf: PAGES[0].section,
     sources: [],
     notes: { month: new Date().getMonth() + 1, tab: "summary", chapters: {}, fitTarget: null, fitDate: null },
-    autoPick: true,    // v2.3.24: 열 때와 날짜를 바꿀 때 장르와 낚시터를 내 기록과 추천 순위로 고릅니다 (손으로 고르면 그 날짜 동안 그대로)
+    autoPick: true,    // v2.3.24: 열 때 장르와 낚시터를 내 기록과 추천 순위로 고릅니다 (v2.3.29부터 날짜를 바꿀 때는 고르지 않고 그대로 둠)
     autoInfo: null,
   };
   if (!placeById[state.place]) state.place = allTrips[0].place;
@@ -2273,7 +2273,7 @@
     $("#dToday")?.classList.toggle("on", date === TODAY);
     $("#dateInput").value = date;
     if (date !== TODAY) setHour(7);
-    state.autoPick = true;   // 날짜가 바뀌면 그 날짜의 장르·낚시터를 다시 고릅니다
+    // v2.3.29: 날짜를 바꿔도 지금 낚시터를 그대로 둡니다 (열 때만 추천 1위로 고름)
     $$(".day").forEach((d) => d.classList.toggle("on", d.dataset.date === date));
     focusStripDay();
     loadAll();
