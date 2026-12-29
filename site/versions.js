@@ -1,6 +1,13 @@
 // Newest first. Add an entry here with every change; the header shows the first one.
 window.FISH_VERSIONS = [
   {
+    version: "2.4.1", date: "2026-12-29", title: "지금 탭 카드 화면: 날짜를 눌렀을 때와 날씨를 못 받았을 때",
+    changes: [
+      "달력에서 날짜를 누르면 새 날씨를 받는 동안 카드 높이를 그대로 두어, 화면이 맨 아래로 튀지 않게 함",
+      "날씨를 받지 못했을 때 카드가 계속 '불러오는 중'으로 남지 않고, 이유와 달력을 보여 줌",
+    ],
+  },
+  {
     version: "2.4.0", date: "2026-12-29", title: "지금 탭: 날씨 앱 같은 카드형 화면",
     changes: [
       "지금 탭 맨 위에 판단과 시간대에 따라 색이 바뀌는 배경(추천 청록, 짧게 주황, 보류 붉은색, 밤에는 짙게), 큰 판단 글자와 점수, 가장 좋은 시간·기온·바람·입질과 편의를 한 줄로",

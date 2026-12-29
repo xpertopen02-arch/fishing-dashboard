@@ -1585,7 +1585,7 @@
   }
 
   function renderBrief(err) {
-    kvRender(err ?? null);
+    kvRender(err);   // v2.4.1: 인자 없이 다시 그릴 때는 오류 표시를 지우지 않음 (새로 받을 때 loadAll에서 지움)
     if (state.view === "home") setTimeout(renderHome, 0);
     const p = placeById[state.place];
     const w = state.weather?.data[p.id];
@@ -1943,10 +1943,13 @@
     const p = placeById[state.place], w = state.weather?.data[p.id], r = state.scores?.[p.id];
     const old = `<button class="k-old" data-kv-toggle="off">예전 화면으로 보기</button>`;
     if (!hasPin(p) || kvErr) {
+      host.style.minHeight = "";
       host.innerHTML = `<div class="k-body"><p class="k-msg">${!hasPin(p) ? "이 낚시터의 주소를 찾지 못해 날씨를 조회할 수 없습니다. 지도 화면에서 낚시터 위치를 누르면 저장되고 점수가 바로 나옵니다." : `날씨 정보를 불러오지 못했습니다(${esc(kvErr)}). 인터넷 연결을 확인한 뒤 날짜를 다시 선택해 주세요.`}</p><div class="k-card">${kvCalendar(p)}</div>${old}</div>`;
       return;
     }
-    if (!w || !r) { host.innerHTML = `<div class="k-skel"></div><div class="k-body">${old}</div>`; return; }
+    // 새 날짜를 받는 동안 카드 높이를 그대로 두어, 화면이 아래로 튀지 않게 합니다 (v2.4.1)
+    if (!w || !r) { const hh = host.offsetHeight; host.innerHTML = `<div class="k-skel"></div><div class="k-body">${old}</div>`; if (hh > 200) host.style.minHeight = `${hh}px`; return; }
+    host.style.minHeight = "";
     const dc = decide(r), tone = dc.tone, sub = subScores(r), v = verdictText(r, p);
     const isToday = state.date === TODAY, now = new Date(), nowH = now.getHours();
     const ph = kvPhase((isToday ? nowH : r.from) + .5, r), pal = KV_HERO[ph][tone];
@@ -2380,6 +2383,7 @@
   let loadToken = 0;
   async function loadAll() {
     const token = ++loadToken;
+    kvErr = null;
     const p = placeById[state.place];
     quickDates();
     renderPlaceChips();
