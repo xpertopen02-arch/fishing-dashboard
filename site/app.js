@@ -1585,6 +1585,7 @@
   }
 
   function renderBrief(err) {
+    kvRender(err ?? null);
     if (state.view === "home") setTimeout(renderHome, 0);
     const p = placeById[state.place];
     const w = state.weather?.data[p.id];
@@ -1867,7 +1868,184 @@
       <text x="32" y="30" text-anchor="middle" class="rg-n" fill="${hueAt(outer)}">${outer}</text><line x1="24" x2="40" y1="33.5" y2="33.5" class="rg-sep"/><text x="32" y="44.5" text-anchor="middle" class="rg-n" fill="${hueAt(inner)}">${inner}</text></svg>`;
   }
   // Sixteen days laid out on a week grid, each with its own best window from the hourly forecast.
+  /* ---------- v2.4.0 지금 탭 카드형 화면 ----------
+     날씨 앱처럼 위쪽 색 배경에 판단과 점수를 크게, 시간별 입질은 옆으로 넘기는 카드, 아래로 조건·한 달 달력·기준·순위 카드.
+     계산은 모두 위의 원래 함수(scorePlace, decide, subScores, verdictText …)를 그대로 씁니다.
+     '예전 화면으로 보기'를 누르면 원래 3열 화면으로 돌아가고, 고른 쪽을 기억합니다. */
+  let kvErr = null;
+  const KV_TONE = { good: "var(--k-acc)", info: "var(--k-good2)", warn: "var(--k-warn)", bad: "var(--k-bad)" };
+  const KV_HERO = {
+    day: { good: ["#0d7a65", "#155e8c"], info: ["#1d6a78", "#2b5a92"], warn: ["#b05a08", "#7a3f12"], bad: ["#a8352c", "#4f3346"] },
+    dawn: { good: ["#0d7a65", "#8a4f2c"], info: ["#1d6a78", "#8a4f2c"], warn: ["#b05a08", "#8a3f3a"], bad: ["#a8352c", "#5a3355"] },
+    night: { good: ["#0a4a45", "#13294a"], info: ["#123f4d", "#1a2a4f"], warn: ["#5a3410", "#2a1f2e"], bad: ["#5a2226", "#24202e"] },
+  };
+  const KV_PIC = {
+    day: '<circle cx="28" cy="28" r="11"/><path d="M28 6v6M28 44v6M6 28h6M44 28h6M12.4 12.4l4.3 4.3M39.3 39.3l4.3 4.3M12.4 43.6l4.3-4.3M39.3 16.7l4.3-4.3"/>',
+    dawn: '<path d="M14 38a14 14 0 0 1 28 0"/><path d="M6 44h44M28 12v6M10.6 22.6l4.2 4.2M45.4 22.6l-4.2 4.2"/>',
+    night: '<path d="M38 36A15 15 0 0 1 22 14a15 15 0 1 0 16 22z"/><circle cx="40" cy="16" r="1.4" fill="#fff"/><circle cx="46" cy="26" r="1" fill="#fff"/>',
+  };
+  const KV_DAYS = 31;
+  let kvHour = null, kvHourKey = "";
+  function kvPhase(h, r) {
+    const rise = hourFrac(r.sunrise), set = hourFrac(r.sunset);
+    if (rise == null || set == null) return "day";
+    if (h < rise - 1 || h >= set + 1) return "night";
+    return Math.abs(h - rise) <= 1.5 || Math.abs(h - set) <= 1.5 ? "dawn" : "day";
+  }
+  const kvRing = (v, col, lab) => { const C = 2 * Math.PI * 32; return `<div><div class="k-ring"><svg viewBox="0 0 76 76" width="76" height="76" aria-hidden="true"><circle cx="38" cy="38" r="32" fill="none" style="stroke:var(--k-card2)" stroke-width="8"/><circle cx="38" cy="38" r="32" fill="none" style="stroke:${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${C * v / 100} ${C}" transform="rotate(-90 38 38)"/></svg><b class="k-num">${v}</b></div><p class="k-ring-l">${lab}</p></div>`; };
+  function kvSet(on) {
+    store.set("kvOn", on);
+    document.body.classList.toggle("kv-on", on);
+    if (on) kvRender(); else if (state.view === "plan") { renderCharts(); renderBrief(kvErr); renderDays(); }
+    window.scrollTo({ top: 0 });
+  }
+  document.body.classList.toggle("kv-on", store.get("kvOn", true) !== false);
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-kv-toggle],[data-kh]");
+    if (!t) return;
+    if (t.dataset.kvToggle !== undefined) kvSet(t.dataset.kvToggle === "on");
+    else { kvHour = +t.dataset.kh; kvShowHour(); }
+  });
+  function kvShowHour() {
+    const p = placeById[state.place], r = state.scores?.[p.id], w = state.weather?.data[p.id];
+    const el = $("#kvDetail");
+    if (!el || !r || !w || kvHour == null || !r.hours[kvHour]) return;
+    $$("#kv .k-h[data-kh]").forEach((c) => c.setAttribute("aria-pressed", String(+c.dataset.kh === kvHour)));
+    const h = kvHour, x = r.hours[h];
+    el.innerHTML = `<b class="k-num">${pad2(h)}시</b> · 점수 <b class="k-num">${Math.round(x.s)}</b> · 기온 <b class="k-num">${num(w.temp[h])}</b>℃ · 바람 <b class="k-num">${num(w.wind[h])}</b>m/s${w.prob?.[h] != null ? ` · 강수확률 <b class="k-num">${Math.round(w.prob[h])}</b>%` : ""}`;
+  }
+  function kvCalendar(p) {
+    const last = addDays(TODAY, KV_DAYS - 1), t0 = parseISO(TODAY), start = addDays(TODAY, -t0.getDay());
+    const endD = parseISO(last), end = addDays(last, 6 - endD.getDay());
+    const byDate = Object.fromEntries((state.outlook || []).filter((d) => d.r).map((d) => [d.date, d.r]));
+    const loading = hasPin(p) && !state.outlook;
+    const cells = [];
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      const dt = parseISO(d), wd = dt.getDay(), wc = wd === 0 ? "sun" : wd === 6 ? "sat" : "", lab = dt.getDate() === 1 ? `${dt.getMonth() + 1}/1` : dt.getDate();
+      if (d < TODAY || d > last) { cells.push(`<span class="k-cd past" aria-hidden="true"><b class="k-num ${wc}">${lab}</b></span>`); continue; }
+      const r = byDate[d], on = d === state.date ? "true" : "false", today = d === TODAY ? "today" : "";
+      if (r) {
+        const t = toneOf(r);
+        cells.push(`<button class="k-cd ${today}" style="--c:${KV_TONE[t]}" data-date="${d}" aria-pressed="${on}" aria-label="${fmtShort(d)} ${VERDICT[t]} ${r.score}점"><b class="k-num ${wc}">${lab}</b><span class="sc k-num">${r.score}</span><i class="vb"></i></button>`);
+      } else {
+        cells.push(`<button class="k-cd ref ${today}" style="--c:var(--k-line2)" data-date="${d}" aria-pressed="${on}" aria-label="${fmtShort(d)} ${loading && d <= FORECAST_END ? "불러오는 중" : "참고 점수 보기"}"><b class="k-num ${wc}">${lab}</b><span class="sc">${loading && d <= FORECAST_END ? "…" : "참고"}</span></button>`);
+      }
+    }
+    const m0 = t0.getMonth() + 1, m1 = parseISO(end).getMonth() + 1;
+    return `<div class="k-calm"><span>${m0 === m1 ? `${m0}월` : `${m0}월 ~ ${m1}월`}</span><small>${loading ? "전망을 불러오는 중" : "예보는 16일까지, 그 뒤는 눌러서 참고 점수"}</small></div>
+      <div class="k-cal">${WEEK.map((x, i) => `<span class="k-cw ${i === 0 ? "sun" : i === 6 ? "sat" : ""}">${x}</span>`).join("")}${cells.join("")}</div>
+      <div class="k-legend">${["good", "info", "warn", "bad"].map((k) => `<span><i style="background:${KV_TONE[k]}"></i>${VERDICT[k]}</span>`).join("")}<span><i style="border:1.5px dashed var(--k-line2)"></i>예보 밖(참고)</span></div>`;
+  }
+  function kvRender(err) {
+    if (err !== undefined) kvErr = err || null;
+    const host = $("#kv");
+    if (!host || !document.body.classList.contains("kv-on")) return;
+    const p = placeById[state.place], w = state.weather?.data[p.id], r = state.scores?.[p.id];
+    const old = `<button class="k-old" data-kv-toggle="off">예전 화면으로 보기</button>`;
+    if (!hasPin(p) || kvErr) {
+      host.innerHTML = `<div class="k-body"><p class="k-msg">${!hasPin(p) ? "이 낚시터의 주소를 찾지 못해 날씨를 조회할 수 없습니다. 지도 화면에서 낚시터 위치를 누르면 저장되고 점수가 바로 나옵니다." : `날씨 정보를 불러오지 못했습니다(${esc(kvErr)}). 인터넷 연결을 확인한 뒤 날짜를 다시 선택해 주세요.`}</p><div class="k-card">${kvCalendar(p)}</div>${old}</div>`;
+      return;
+    }
+    if (!w || !r) { host.innerHTML = `<div class="k-skel"></div><div class="k-body">${old}</div>`; return; }
+    const dc = decide(r), tone = dc.tone, sub = subScores(r), v = verdictText(r, p);
+    const isToday = state.date === TODAY, now = new Date(), nowH = now.getHours();
+    const ph = kvPhase((isToday ? nowH : r.from) + .5, r), pal = KV_HERO[ph][tone];
+    const [ws, wc] = windowState(r);
+    const climate = state.weather.mode === "climate";
+    const tNow = isToday && w.temp[nowH] != null ? w.temp[nowH] : r.temp;
+    // 날짜 칩: 오늘, 내일, 이번 주말(한 번 더 누르면 일요일)
+    const tmr = addDays(TODAY, 1), dw = parseISO(TODAY).getDay(), sat = addDays(TODAY, dw === 6 ? 0 : 6 - dw), sun = addDays(sat, 1);
+    const wkTarget = state.date === sat ? sun : sat;
+    const chip = (d, label, on) => `<button data-date="${d}" aria-pressed="${on}">${label}</button>`;
+    const other = state.date !== TODAY && state.date !== tmr && state.date !== sat && state.date !== sun;
+    // 시간별 카드 (일출·일몰 카드를 그 시각 뒤에 끼움)
+    const riseH = r.sunrise ? Math.floor(hourFrac(r.sunrise)) : -1, setH = r.sunset ? Math.floor(hourFrac(r.sunset)) : -1;
+    const sunCard = (hm, lab, ic) => `<div class="k-h sun" aria-label="${lab} ${esc(hm)}"><span class="hh">${lab}</span>${icon(ic)}<span class="ht k-num">${esc(hm)}</span></div>`;
+    const key = `${p.id}|${state.date}`;
+    if (key !== kvHourKey) { kvHourKey = key; kvHour = isToday ? nowH : r.from; }
+    if (!r.hours[kvHour]) kvHour = r.from;
+    const hours = r.hours.map((x, h) => {
+      if (!x) return "";
+      const best = h >= r.from && h < r.to, t = scoreTone(x.s), nowC = isToday && h === nowH;
+      return `<button class="k-h ${best ? "best" : ""} ${nowC ? "now" : ""}" data-kh="${h}" aria-pressed="${h === kvHour}" aria-label="${h}시 점수 ${Math.round(x.s)}">
+        <span class="hh">${nowC ? "지금" : `${pad2(h)}시`}</span><span class="hs k-num ${best ? "t-good" : ""}">${Math.round(x.s)}</span>
+        <span class="k-bar"><i style="height:${Math.max(4, x.s)}%;background:${KV_TONE[t]}"></i></span>
+        <span class="ht k-num">${w.temp[h] != null ? `${num(w.temp[h], 0)}°` : "–"}</span><span class="hw k-num">${w.wind[h] != null ? `${num(w.wind[h])}m/s` : ""}</span></button>${h === riseH ? sunCard(r.sunrise, "일출", "sunrise") : h === setH ? sunCard(r.sunset, "일몰", "sunset") : ""}`;
+    }).join("");
+    // 조건 카드
+    const sea = p.type === "바다", alerts = alertsFor(p, w), a = alerts[0];
+    const rise = hourFrac(r.sunrise), set = hourFrac(r.sunset);
+    const sunPos = isToday && rise != null && set != null ? Math.max(0, Math.min(1, (nowH + now.getMinutes() / 60 - rise) / (set - rise))) : null;
+    const arc = `<svg viewBox="0 0 160 70" width="100%" height="70" aria-hidden="true"><path d="M10 64 A70 58 0 0 1 150 64" fill="none" style="stroke:var(--k-line2)" stroke-width="2" stroke-dasharray="3 4"/>${sunPos != null ? `<circle cx="${80 - 70 * Math.cos(Math.PI * sunPos)}" cy="${64 - 58 * Math.sin(Math.PI * sunPos)}" r="7" style="fill:var(--k-warn)"/>` : ""}<line x1="4" x2="156" y1="64" y2="64" style="stroke:var(--k-line2)"/></svg>`;
+    const tt = dayTiles(p, r), age = moonAge(state.date);
+    const tideTile = sea ? `<div class="k-card k-tile"><p class="k">${icon("waves")}물때</p><p class="v">${esc(mulTae(state.date).name)}</p><p class="s">${esc(mulTae(state.date).note)}${tt.tiles[0]?.sub?.includes("조") ? `<br>${tt.tiles.slice(0, 3).map((x) => `${esc(x.sub.split(" ")[0])} ${esc(x.top)}`).join(" · ")}` : ""}</p></div>` : "";
+    const tile = (ic, k, val, unit, s, extra = "") => `<div class="k-card k-tile"><p class="k">${icon(ic)}${k}</p><p class="v k-num">${val}${unit ? `<small>${unit}</small>` : ""}</p>${extra}<p class="s">${s}</p></div>`;
+    const temps = fin(w.temp), rainSum = fin(w.precip).reduce((s2, x) => s2 + x, 0);
+    const windArrow = r.dir != null ? `<div style="display:flex;align-items:center;gap:10px;margin-top:8px"><svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" style="stroke:var(--k-line2)"/><g transform="rotate(${(r.dir + 180) % 360} 20 20)"><path d="M20 7 L26 24 L20 20 L14 24 Z" style="fill:var(--k-ink)"/></g></svg><span style="font-size:14px;color:var(--k-ink2)">${compass(r.dir)}풍</span></div>` : "";
+    const list = Object.values(state.scores).filter((x) => placeById[x.id].type === p.type).sort((x, y) => y.score - x.score);
+    const guide = guideFor(p);
+    host.innerHTML = `
+      <header class="k-hero ${ph === "night" ? "night" : ""}" style="--h1:${pal[0]};--h2:${pal[1]}">
+        <p class="k-top">${esc(p.name || p.id)} · ${esc(p.type)} · ${isToday ? "오늘" : esc(fmtShort(state.date))}${climate ? " · 예보 범위 밖(참고)" : ""}</p>
+        <div class="k-main">
+          <div><div class="k-vrow"><svg class="k-icon" viewBox="0 0 56 56" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KV_PIC[ph]}</svg><h2 class="k-verdict">${VERDICT[tone]}</h2></div>
+            <p class="k-why">${esc(dc.why)}.</p></div>
+          <div class="k-score"><b class="k-num">${r.score}</b><span>점</span></div>
+        </div>
+        <div class="k-facts">
+          <span class="k-fact">가장 좋은 시간 <b class="k-num">${pad2(r.from)}~${pad2(r.to)}시</b> · ${esc(ws)}</span>
+          <span class="k-fact">${isToday ? "지금" : "좋은 시간"} <b class="k-num">${num(tNow)}℃</b></span>
+          <span class="k-fact">바람 <b class="k-num">${num(r.wind)}</b>m/s</span>
+          <span class="k-fact">입질 <b class="k-num">${sub.bite}</b> · 편의 <b class="k-num">${sub.access}</b></span>
+        </div>
+        <svg class="k-waves" viewBox="0 0 400 64" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34 C60 18 120 50 200 34 S340 18 400 32 V64 H0Z" opacity=".08"/><path d="M0 46 C70 34 130 60 210 46 S350 34 400 46 V64 H0Z" opacity=".1"/></svg>
+        <div class="k-dates" role="group" aria-label="날짜">${chip(TODAY, "오늘", isToday)}${chip(tmr, "내일", state.date === tmr)}${chip(wkTarget, state.date === sat ? "일요일" : "이번 주말", state.date === sat || state.date === sun)}${other ? `<button aria-pressed="true">${esc(fmtShort(state.date))}</button>` : ""}</div>
+      </header>
+      <div class="k-body">
+        ${a ? `<div class="k-card k-alert"><div><b>${esc(a.t)}${alerts.length > 1 ? ` · 외 ${alerts.length - 1}건` : ""}</b><p>${esc(a.body)}</p><small>출처: ${esc(a.src)}</small></div><button data-alert-close="${esc(a.key)}" aria-label="알림 닫기">${icon("x")}</button></div>` : ""}
+        <div class="k-sec">시간별 입질</div>
+        <span class="k-best">최고 <span class="k-num">${pad2(r.from)}~${pad2(r.to)}시</span> · ${esc(ws)}</span>
+        <div class="k-hours" id="kvHours">${hours}</div>
+        <p class="k-detail" id="kvDetail"></p>
+
+        <div class="k-sec">${isToday ? "오늘의 조건" : `${esc(fmtShort(state.date))} 조건`} ${info("kvlead")}</div>
+        ${infoText("kvlead", `<p>바람 ${num(r.wind)}m/s, ${esc(READ.wind(r))}. 기압 ${esc(READ.press(r).split(",")[0])}. ${esc(READ.rain(r))}.</p><ul class="todo">${v.act.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`)}
+        <div class="k-grid">
+          <div class="k-card k-tile wide"><p class="k">${icon("fish")}입질과 편의</p><div class="k-rings">${kvRing(sub.bite, "var(--k-acc)", "입질")}${kvRing(sub.access, "var(--k-info)", "편의")}<div style="flex:1"><p style="font-size:14px;color:var(--k-ink2)">${esc(whyText(r))}</p><p style="font-size:13px;color:var(--k-ink3);margin-top:6px">하루 최고 입질 <span class="k-num">${peakBite(r)}</span> · 예보 신뢰도 <span class="k-num">${confidence(state.date, state.weather.mode)}</span>%</p></div></div></div>
+          ${tile("wind", "바람", num(r.wind), "m/s", `돌풍 최대 <span class="k-num">${num(r.day?.gustMax)}</span>m/s · ${esc(READ.wind(r))}`, windArrow)}
+          ${tile("thermo", "기온", num(tNow), "℃", temps.length ? `최저 <span class="k-num">${num(Math.min(...temps))}</span>° · 최고 <span class="k-num">${num(Math.max(...temps))}</span>°` : "")}
+          ${r.water ? tile("waves", "표층 수온", num(r.water.surface), "℃", esc(READ.water(r))) : ""}
+          <div class="k-card k-tile"><p class="k">${icon("sunrise")}해</p><div style="margin-top:8px">${arc}</div><p class="s">일출 <span class="k-num">${esc(r.sunrise || "–")}</span> · 일몰 <span class="k-num">${esc(r.sunset || "–")}</span></p></div>
+          ${tideTile || tile("moon", "달", age.toFixed(1), "", `월령 · ${moonName(age)}`)}
+          ${r.pressure != null ? tile("gauge", "기압", Math.round(r.pressure), "hPa", `하루 ${r.pTrend >= 0 ? "+" : "−"}<span class="k-num">${num(Math.abs(r.pTrend))}</span> · ${esc(READ.press(r))}`) : ""}
+          ${r.day?.probMax != null ? tile("rain", "비", Math.round(r.day.probMax), "%", `출조 시간대 최대 확률 · 하루 <span class="k-num">${num(rainSum)}</span>mm`) : tile("rain", "비", num(rainSum), "mm", esc(READ.rain(r)))}
+          ${r.wave != null ? tile("waves", "파고", num(r.wave, 2), "m", `출조 시간대 최대 <span class="k-num">${num(r.day?.waveMax, 2)}</span>m`) : ""}
+        </div>
+
+        <div class="k-cols">
+          <div><div class="k-sec">한 달 전망 <small>누르면 그날로</small></div><div class="k-card">${kvCalendar(p)}</div></div>
+          <div>
+            <div class="k-sec">내 출조 기준 ${info("go")}</div>
+            <div class="k-card">${dc.checks.map((c) => `<div class="k-chk ${c.ok === false ? "no" : c.ok == null ? "na" : "ok"}" title="기준: ${esc(c.need)}"><i aria-hidden="true">${c.ok === false ? "✕" : c.ok == null ? "?" : "✓"}</i><b>${c.label}</b><span>${esc(c.val)}</span></div>`).join("")}
+              <p class="k-why2 t-${tone}">${esc(dc.why)}.</p>${infoText("go", `<p>출조 시간대 ${pad2(r.day.from)}~${pad2(r.day.to)}시 기준. 기준 숫자는 연구 탭 PREFERENCE '내 출조 기준'에서 바꿉니다.</p>`)}</div>
+            <div class="k-sec">갈 만한 곳 · ${esc(p.type)} ${list.length}곳 ${info("how")}</div>
+            <div class="k-card">${infoText("how", `<p>점수는 원래 화면과 같은 방법으로 냅니다: 바람 25%, 기온(송어터는 수온) 25%, 강수 20%, 시간대 20%, 3시간 기압 변화 10%${sea ? ", 파고 15%" : ""}. 하루 점수는 가장 좋은 연속 2~4시간 70%와 해 있는 시간 30%. 가중치는 가정입니다.</p>`)}
+              <ol class="k-rank">${list.slice(0, 7).map((x, i) => `<li><button data-place="${esc(x.id)}" class="${x.id === p.id ? "on" : ""}"><span class="no k-num">${i + 1}</span><span class="nm"><b>${esc(placeById[x.id].name || x.id)}</b><small>${x.from}~${x.to}시 · ${esc(whyText(x))}</small></span><span class="sc k-num t-${toneOf(x)}">${x.score}</span></button></li>`).join("")}</ol>
+              <button class="k-cta" ${guide ? `data-open="${guide.id}"` : 'data-jump="docsSec"'}>${guide ? "이 낚시터 공략법 보기" : "공략 자료 보기"}</button></div>
+          </div>
+        </div>
+        <p class="k-foot">날씨 출처: ${esc(wxSrcNow().name)}${state.wxAt ? ` · ${pad2(state.wxAt.getHours())}:${pad2(state.wxAt.getMinutes())} 갱신` : ""}. 아래 세부 그래프와 공략 자료는 예전과 같습니다.</p>
+        ${old}
+      </div>`;
+    kvShowHour();
+    requestAnimationFrame(() => {
+      const hs = $("#kvHours"), el = hs && $(`.k-h[data-kh="${Math.max(0, kvHour - 1)}"]`, hs);
+      if (el) hs.scrollLeft = el.offsetLeft - hs.offsetLeft;
+    });
+  }
+
   function renderDays() {
+    kvRender();
     const el = $("#dayStrip"), days = (state.outlook || []).filter((d) => d.r);
     if (!days.length) { el.innerHTML = ""; return; }
     const lead = parseISO(days[0].date).getDay();

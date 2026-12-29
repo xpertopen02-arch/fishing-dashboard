@@ -14,6 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="card.css">
 </head>
 <body>
 <aside class="rail" aria-label="화면">
@@ -60,6 +61,8 @@
 <main>
   <section id="view-home" class="view" hidden></section>
   <section id="view-plan" class="view">
+    <div id="kv" aria-label="출조 판단 카드"></div>
+    <button class="kv-back" type="button" data-kv-toggle="on">새 카드 화면으로 보기</button>
     <div class="cc">
       <div class="cc-left" id="ccLeft"></div>
       <div class="cc-mid">

@@ -8,7 +8,7 @@ const MAX_WEATHER = 60;
 const SHELL_WAIT_MS = 4000;
 
 const SHELL_FILES = [
-  "./", "index.html", "style.css", "app.js", "versions.js", "manifest.webmanifest",
+  "./", "index.html", "style.css", "card.css", "app.js", "versions.js", "manifest.webmanifest",
   "data/meta.js", "data/text.js", "data/html.js",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
